@@ -1,3 +1,4 @@
+use crate::clip;
 use crate::color::Color;
 use crate::geom::{Rect, Vec2};
 
@@ -39,6 +40,7 @@ pub fn snap_stroke(v: f32, width: f32) -> f32 {
 #[derive(Clone, Debug, Default)]
 pub struct DrawList {
     cmds: Vec<Cmd>,
+    clips: Vec<Rect>,
 }
 
 impl DrawList {
@@ -48,6 +50,24 @@ impl DrawList {
 
     pub fn clear(&mut self) {
         self.cmds.clear();
+        self.clips.clear();
+    }
+
+    pub fn clip(&self) -> Option<Rect> {
+        self.clips.last().copied()
+    }
+
+    pub fn push_clip(&mut self, r: Rect) {
+        let r = r.snapped();
+        let next = match self.clip() {
+            Some(c) => c.intersect(&r).unwrap_or_default(),
+            None => r,
+        };
+        self.clips.push(next);
+    }
+
+    pub fn pop_clip(&mut self) {
+        self.clips.pop();
     }
 
     pub fn cmds(&self) -> &[Cmd] {
@@ -71,7 +91,10 @@ impl DrawList {
     }
 
     pub fn fill_rect(&mut self, rect: Rect, color: Color) {
-        let rect = rect.snapped();
+        let mut rect = rect.snapped();
+        if let Some(c) = self.clip() {
+            rect = rect.intersect(&c).unwrap_or_default();
+        }
         if !rect.is_empty() && color.a > 0.0 {
             self.push(Cmd::Rect { rect, color });
         }
@@ -110,6 +133,13 @@ impl DrawList {
         } else if a.x == b.x {
             self.vline(a.x, a.y, b.y, width, color);
         } else if color.a > 0.0 {
+            let (a, b) = match self.clip() {
+                Some(c) => match clip::clip_segment(a, b, &c) {
+                    Some(ab) => ab,
+                    None => return,
+                },
+                None => (a, b),
+            };
             self.push(Cmd::Line { a, b, width, color });
         }
     }
@@ -121,20 +151,32 @@ impl DrawList {
     }
 
     pub fn tri(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
-        if color.a > 0.0 {
-            self.push(Cmd::Tri { a, b, c, color });
-        }
+        self.convex_poly(&[a, b, c], color);
     }
 
     pub fn convex_poly(&mut self, points: &[Vec2], color: Color) {
+        if color.a <= 0.0 {
+            return;
+        }
+        let clipped;
+        let points = match self.clip() {
+            Some(c) => {
+                clipped = clip::clip_polygon_rect(points, &c);
+                &clipped[..]
+            }
+            None => points,
+        };
         for i in 1..points.len().saturating_sub(1) {
-            self.tri(points[0], points[i], points[i + 1], color);
+            let (a, b, c) = (points[0], points[i], points[i + 1]);
+            self.push(Cmd::Tri { a, b, c, color });
         }
     }
 
     // `pos.y` is the baseline.
     pub fn text(&mut self, pos: Vec2, text: &str, size: f32, color: Color) {
-        if !text.is_empty() && color.a > 0.0 {
+        let line = Rect::new(pos.x, pos.y - size * 0.75, 1.0, size);
+        let visible = self.clip().is_none_or(|c| c.intersect(&line).is_some());
+        if visible && !text.is_empty() && color.a > 0.0 {
             self.push(Cmd::Text {
                 pos: Vec2::new(pos.x.round(), pos.y.round()),
                 text: text.to_owned(),
