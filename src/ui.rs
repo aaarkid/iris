@@ -1,0 +1,208 @@
+use crate::draw::DrawList;
+use crate::geom::{Rect, Vec2};
+use crate::input::{Input, Key};
+use crate::text::TextMeasure;
+use crate::theme::Theme;
+use crate::widgets::tooltip;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Id(pub u64);
+
+impl From<&str> for Id {
+    fn from(s: &str) -> Self {
+        // FNV-1a
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in s.bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        Id(h)
+    }
+}
+
+impl From<u64> for Id {
+    fn from(v: u64) -> Self {
+        Id(v)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Response {
+    pub hovered: bool,
+    pub pressed: bool,
+    pub held: bool,
+    pub clicked: bool,
+    pub focused: bool,
+}
+
+pub struct Ui {
+    pub dl: DrawList,
+    pub theme: Theme,
+    pub input: Input,
+    measure: Box<dyn TextMeasure>,
+    active: Option<Id>,
+    focus: Option<Id>,
+    focus_visible: bool,
+    order: Vec<Id>,
+    prev_order: Vec<Id>,
+    tip: Option<String>,
+    tip_next: Option<String>,
+    tip_s: f32,
+}
+
+impl Ui {
+    pub fn new(theme: Theme, measure: impl TextMeasure + 'static) -> Self {
+        Self {
+            dl: DrawList::new(),
+            theme,
+            input: Input::default(),
+            measure: Box::new(measure),
+            active: None,
+            focus: None,
+            focus_visible: false,
+            order: Vec::new(),
+            prev_order: Vec::new(),
+            tip: None,
+            tip_next: None,
+            tip_s: 0.0,
+        }
+    }
+
+    pub fn measure(&self) -> &dyn TextMeasure {
+        self.measure.as_ref()
+    }
+
+    pub fn focused(&self) -> Option<Id> {
+        self.focus.filter(|_| self.focus_visible)
+    }
+
+    pub fn begin(&mut self, input: Input) {
+        self.dl.clear();
+        self.input = input;
+        if self.input.pressed {
+            self.focus = None;
+            self.focus_visible = false;
+        }
+        if self.input.key(Key::Tab) {
+            self.focus = step_focus(&self.prev_order, self.focus, self.input.shift);
+            self.focus_visible = self.focus.is_some();
+        }
+        self.order.clear();
+        self.tip_next = None;
+    }
+
+    pub fn end(&mut self) -> &DrawList {
+        if !self.input.down || self.input.released {
+            self.active = None;
+        }
+        if self.focus.is_some_and(|f| !self.order.contains(&f)) {
+            self.focus = None;
+        }
+        std::mem::swap(&mut self.order, &mut self.prev_order);
+        if self.tip_next == self.tip {
+            self.tip_s += self.input.dt;
+        } else {
+            self.tip = self.tip_next.take();
+            self.tip_s = 0.0;
+        }
+        if let Some(t) = self
+            .tip
+            .clone()
+            .filter(|_| self.tip_s >= self.theme.tip_delay)
+        {
+            tooltip::draw(self, &t);
+        }
+        &self.dl
+    }
+
+    pub fn hovered(&self, r: Rect) -> bool {
+        r.contains(self.input.mouse)
+    }
+
+    pub fn mouse(&self) -> Vec2 {
+        self.input.mouse
+    }
+
+    pub fn interact(&mut self, id: impl Into<Id>, r: Rect) -> Response {
+        let id = id.into();
+        self.order.push(id);
+        let hovered = self.hovered(r) && self.active.is_none_or(|a| a == id);
+        let pressed = hovered && self.input.pressed;
+        if pressed {
+            self.active = Some(id);
+        }
+        let held = self.active == Some(id) && self.input.down;
+        let focused = self.focus == Some(id) && self.focus_visible;
+        let released_here = self.active == Some(id) && self.input.released && hovered;
+        let key_hit = focused && (self.input.key(Key::Enter) || self.input.key(Key::Space));
+        Response {
+            hovered,
+            pressed,
+            held,
+            clicked: released_here || key_hit,
+            focused,
+        }
+    }
+
+    pub fn tip(&mut self, resp: &Response, text: &str) {
+        if resp.hovered && !resp.held {
+            self.tip_next = Some(text.to_owned());
+        }
+    }
+
+    pub fn focus_ring(&mut self, resp: &Response, r: Rect) {
+        if resp.focused {
+            let ring = Rect::new(r.x - 5.0, r.y - 5.0, r.w + 10.0, r.h + 10.0);
+            self.dl.stroke_rect(ring, 2.0, self.theme.text);
+        }
+    }
+}
+
+fn step_focus(order: &[Id], cur: Option<Id>, back: bool) -> Option<Id> {
+    let pos = cur.and_then(|c| order.iter().position(|&o| o == c));
+    match (pos, back) {
+        (None, false) => order.first().copied(),
+        (None, true) => order.last().copied(),
+        (Some(i), false) => order.get(i + 1).copied(),
+        (Some(i), true) => i.checked_sub(1).map(|j| order[j]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::MonoMeasure;
+
+    fn frame(ui: &mut Ui, input: Input, r: Rect) -> Response {
+        ui.begin(input);
+        let resp = ui.interact("ok", r);
+        ui.end();
+        resp
+    }
+
+    #[test]
+    fn click_needs_press_and_release_and_tab_focus_activates() {
+        let mut ui = Ui::new(Theme::DARK, MonoMeasure::default());
+        let r = Rect::new(10.0, 10.0, 100.0, 50.0);
+        let at = |mouse, pressed, down, released| Input {
+            mouse,
+            pressed,
+            down,
+            released,
+            ..Input::default()
+        };
+        let inside = Vec2::new(20.0, 20.0);
+        assert!(frame(&mut ui, at(inside, true, true, false), r).held);
+        assert!(frame(&mut ui, at(inside, false, false, true), r).clicked);
+        let tab = Input {
+            keys: vec![Key::Tab],
+            ..Input::default()
+        };
+        assert!(frame(&mut ui, tab, r).focused);
+        let enter = Input {
+            keys: vec![Key::Enter],
+            ..Input::default()
+        };
+        assert!(frame(&mut ui, enter, r).clicked);
+        assert!(!frame(&mut ui, at(inside, true, true, false), r).focused);
+    }
+}
