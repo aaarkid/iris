@@ -4,6 +4,7 @@ pub mod draw;
 pub mod geom;
 pub mod input;
 pub mod layout;
+pub mod plot;
 pub mod text;
 pub mod theme;
 pub mod ui;
