@@ -1,3 +1,6 @@
+#[cfg(feature = "macroquad")]
+pub mod backend;
+pub mod camera;
 pub mod clip;
 pub mod color;
 pub mod draw;
@@ -10,6 +13,7 @@ pub mod theme;
 pub mod ui;
 pub mod widgets;
 
+pub use camera::Camera;
 pub use color::Color;
 pub use draw::{Cmd, DrawList};
 pub use geom::{Rect, Vec2};
