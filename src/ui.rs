@@ -47,6 +47,9 @@ pub struct Ui {
     tip: Option<String>,
     tip_next: Option<String>,
     tip_s: f32,
+    modal: bool,
+    modal_prev: bool,
+    in_modal: bool,
 }
 
 impl Ui {
@@ -64,11 +67,18 @@ impl Ui {
             tip: None,
             tip_next: None,
             tip_s: 0.0,
+            modal: false,
+            modal_prev: false,
+            in_modal: false,
         }
     }
 
     pub fn measure(&self) -> &dyn TextMeasure {
         self.measure.as_ref()
+    }
+
+    pub fn split(&mut self) -> (&mut DrawList, &dyn TextMeasure) {
+        (&mut self.dl, self.measure.as_ref())
     }
 
     pub fn focused(&self) -> Option<Id> {
@@ -87,6 +97,7 @@ impl Ui {
             self.focus_visible = self.focus.is_some();
         }
         self.order.clear();
+        self.modal_prev = std::mem::take(&mut self.modal);
         self.tip_next = None;
     }
 
@@ -114,8 +125,21 @@ impl Ui {
         &self.dl
     }
 
+    pub fn live(&self) -> bool {
+        !self.modal_prev || self.in_modal
+    }
+
     pub fn hovered(&self, r: Rect) -> bool {
-        r.contains(self.input.mouse)
+        self.live() && r.contains(self.input.mouse)
+    }
+
+    pub fn begin_modal(&mut self) {
+        self.modal = true;
+        self.in_modal = true;
+    }
+
+    pub fn end_modal(&mut self) {
+        self.in_modal = false;
     }
 
     pub fn mouse(&self) -> Vec2 {
@@ -133,7 +157,8 @@ impl Ui {
         let held = self.active == Some(id) && self.input.down;
         let focused = self.focus == Some(id) && self.focus_visible;
         let released_here = self.active == Some(id) && self.input.released && hovered;
-        let key_hit = focused && (self.input.key(Key::Enter) || self.input.key(Key::Space));
+        let key_hit =
+            focused && self.live() && (self.input.key(Key::Enter) || self.input.key(Key::Space));
         Response {
             hovered,
             pressed,
