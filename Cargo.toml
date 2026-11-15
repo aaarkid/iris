@@ -8,6 +8,8 @@ description = "Dark 2D immediate-mode UI and plotting primitives"
 [features]
 default = []
 macroquad = ["dep:macroquad"]
+canvas = ["dep:lyon_tessellation"]
 
 [dependencies]
 macroquad = { version = "=0.4.16", default-features = false, optional = true }
+lyon_tessellation = { version = "1.0.15", optional = true }

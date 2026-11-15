@@ -1,6 +1,8 @@
 #[cfg(feature = "macroquad")]
 pub mod backend;
 pub mod camera;
+#[cfg(feature = "canvas")]
+pub mod canvas;
 pub mod clip;
 pub mod color;
 pub mod draw;
