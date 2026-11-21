@@ -6,6 +6,8 @@ pub mod canvas;
 pub mod clip;
 pub mod color;
 pub mod draw;
+#[cfg(feature = "geojson")]
+pub mod geojson;
 pub mod geom;
 pub mod input;
 pub mod layout;
