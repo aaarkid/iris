@@ -30,6 +30,7 @@ pub struct Picker {
     pub query: String,
     pub selected: usize,
     pub scroll: usize,
+    armed: bool,
 }
 
 impl Picker {
@@ -53,6 +54,7 @@ impl Picker {
         ui.begin_modal();
         let ev = self.run(ui, area, title, items);
         ui.end_modal();
+        self.armed = true;
         if ev.is_some() {
             self.open = false;
         }
@@ -112,7 +114,9 @@ impl Picker {
         if input.key(Key::Enter) {
             ev = hits.get(self.selected).map(|&i| PickerEvent::Chosen(i));
         }
-        if input.key(Key::Escape) || (input.pressed && !frame.rect.contains(input.mouse)) {
+        // The opening click can share the first frame.
+        let outside = self.armed && input.pressed && !frame.rect.contains(input.mouse);
+        if input.key(Key::Escape) || outside {
             ev = Some(PickerEvent::Closed);
         }
 

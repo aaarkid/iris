@@ -8,7 +8,7 @@ pub mod tooltip;
 
 pub use button::{button, close_button, toggle};
 pub use kv::{kv_rows, Tone};
-pub use meter::{bar_meter, Grow, PeakHold};
+pub use meter::{bar_meter, bipolar_meter, Grow, PeakHold};
 pub use picker::{Picker, PickerEvent};
 pub use slider::slider;
 pub use tabs::segmented;

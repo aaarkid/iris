@@ -1,3 +1,4 @@
+use crate::color::Color;
 use crate::draw::DrawList;
 use crate::geom::Rect;
 use crate::theme::Theme;
@@ -44,6 +45,14 @@ pub enum Grow {
     Right,
 }
 
+fn zone(theme: &Theme, k: f32) -> Color {
+    match k.abs() {
+        x if x >= 1.0 => theme.alarm,
+        x if x >= 0.8 => theme.warn,
+        _ => theme.ok,
+    }
+}
+
 pub fn bar_meter(
     dl: &mut DrawList,
     theme: &Theme,
@@ -62,11 +71,7 @@ pub fn bar_meter(
             0.0
         }
     };
-    let fill = match k(value) {
-        x if x >= 1.0 => theme.alarm,
-        x if x >= 0.8 => theme.warn,
-        _ => theme.ok,
-    };
+    let fill = zone(theme, k(value));
     dl.fill_rect(r, theme.surface);
     let span = |len: f32, v: f32| (len * k(v)).round();
     match grow {
@@ -88,4 +93,84 @@ pub fn bar_meter(
         }
     }
     dl.stroke_rect(r, 1.0, theme.line);
+}
+
+// Zero sits on the middle pixel row (or column); `peaks` are (low, high).
+pub fn bipolar_meter(
+    dl: &mut DrawList,
+    theme: &Theme,
+    r: Rect,
+    value: f32,
+    peaks: Option<(f32, f32)>,
+    full: f32,
+    grow: Grow,
+) {
+    let r = r.snapped();
+    let inner = r.inset(1.0);
+    let k = |v: f32| {
+        if full > 0.0 && v.is_finite() {
+            (v / full).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    dl.fill_rect(r, theme.surface);
+    let fill = zone(theme, k(value));
+    let marks = peaks.map_or(Vec::new(), |(lo, hi)| vec![lo, hi]);
+    match grow {
+        Grow::Up => {
+            let half = (inner.h * 0.5).floor();
+            let cy = inner.y + half;
+            let off = (half * k(value)).round();
+            dl.fill_rect(
+                Rect::new(inner.x, cy - off.max(0.0), inner.w, off.abs()),
+                fill,
+            );
+            for p in marks {
+                let y = (cy - (half * k(p)).round() - 1.0).clamp(inner.y, inner.bottom() - 2.0);
+                dl.fill_rect(Rect::new(inner.x, y, inner.w, 2.0), theme.text);
+            }
+            dl.hline(inner.x, inner.right(), cy, 1.0, theme.line);
+        }
+        Grow::Right => {
+            let half = (inner.w * 0.5).floor();
+            let cx = inner.x + half;
+            let off = (half * k(value)).round();
+            dl.fill_rect(
+                Rect::new(cx + off.min(0.0), inner.y, off.abs(), inner.h),
+                fill,
+            );
+            for p in marks {
+                let x = (cx + (half * k(p)).round() - 1.0).clamp(inner.x, inner.right() - 2.0);
+                dl.fill_rect(Rect::new(x, inner.y, 2.0, inner.h), theme.text);
+            }
+            dl.vline(cx, inner.y, inner.bottom(), 1.0, theme.line);
+        }
+    }
+    dl.stroke_rect(r, 1.0, theme.line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::Cmd;
+
+    fn fill_of(dl: &DrawList) -> Rect {
+        match dl.cmds()[1] {
+            Cmd::Rect { rect, .. } => rect,
+            _ => panic!("no fill"),
+        }
+    }
+
+    #[test]
+    fn bipolar_fill_grows_both_ways_from_the_centre_row() {
+        // inner 1..101 high: half 50, centre row 51
+        let r = Rect::new(0.0, 0.0, 10.0, 102.0);
+        let mut dl = DrawList::new();
+        bipolar_meter(&mut dl, &Theme::DARK, r, 0.5, None, 1.0, Grow::Up);
+        assert_eq!(fill_of(&dl), Rect::new(1.0, 26.0, 8.0, 25.0));
+        dl.clear();
+        bipolar_meter(&mut dl, &Theme::DARK, r, -2.0, None, 1.0, Grow::Up);
+        assert_eq!(fill_of(&dl), Rect::new(1.0, 51.0, 8.0, 50.0));
+    }
 }
