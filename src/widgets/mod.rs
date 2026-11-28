@@ -2,16 +2,20 @@ pub mod button;
 pub mod kv;
 pub mod meter;
 pub mod picker;
+pub mod scrubber;
 pub mod slider;
 pub mod tabs;
 pub mod tooltip;
+pub mod tree;
 
 pub use button::{button, close_button, toggle};
 pub use kv::{kv_rows, Tone};
 pub use meter::{bar_meter, bipolar_meter, Grow, PeakHold};
 pub use picker::{Picker, PickerEvent};
+pub use scrubber::{mmss, scrubber, Mark, ScrubResponse, Span};
 pub use slider::slider;
 pub use tabs::segmented;
+pub use tree::{SideTree, TreeEvent, TreeItem, TreeRow};
 
 #[cfg(test)]
 mod tests {
