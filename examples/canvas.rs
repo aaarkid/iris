@@ -4,14 +4,52 @@ use iris::backend::{poll_input, MqMeasure, Painter};
 use iris::canvas::{draw_grid, paint_layer, Layer, LayerBuilder, ScaleBar};
 use iris::geojson::{self, LoadOptions, Tangent};
 use iris::layout::{self, PanelFrame, Size};
-use iris::widgets::{self, Tone};
+use iris::widgets::{self, SideTree, Tone, TreeEvent, TreeItem};
 use iris::{Camera, Color, Rect, Theme, Ui};
 use macroquad::color::Color as MqColor;
 use macroquad::window::{clear_background, next_frame, Conf};
 
+struct Feature {
+    label: String,
+    layer: usize,
+    kind: &'static str,
+    size: String,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+impl Feature {
+    fn new(label: &str, layer: usize, kind: &'static str, pts: &[[f64; 2]]) -> Self {
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for p in pts {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        let size = if kind.contains("line") {
+            let len: f64 = pts
+                .windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum();
+            format!("{:.1} km", len / 1000.0)
+        } else {
+            format!("{:.0} x {:.0} m", hi[0] - lo[0], hi[1] - lo[1])
+        };
+        Self {
+            label: label.to_owned(),
+            layer,
+            kind,
+            size,
+            lo,
+            hi,
+        }
+    }
+}
+
 struct Scene {
     name: String,
     layers: Vec<Layer>,
+    features: Vec<Feature>,
     tangent: Option<Tangent>,
     error: Option<String>,
 }
@@ -52,13 +90,13 @@ fn procedural() -> Scene {
         ("Summit", [900.0, -300.0], 1100.0, 4.2),
         ("Knoll", [300.0, 1500.0], 600.0, 2.7),
     ];
+    let mut features = Vec::new();
     for (name, c, r, seed) in peaks {
         for k in 0..8 {
             let ring = blob(c, r * (1.0 - k as f64 / 9.0), seed + 0.35 * k as f64, 180);
-            terrain.polygon(
-                std::slice::from_ref(&ring),
-                &format!("{name} {} m", (k + 1) * 25),
-            );
+            let label = format!("{name} {} m", (k + 1) * 25);
+            terrain.polygon(std::slice::from_ref(&ring), &label);
+            features.push(Feature::new(&label, 0, "polygon", &ring));
             contours.line(&closed(&ring));
         }
     }
@@ -70,8 +108,11 @@ fn procedural() -> Scene {
     );
     let north = blob([-1600.0, -900.0], 420.0, 0.8, 120);
     let island = blob([-1650.0, -880.0], 120.0, 3.1, 60);
+    let east = blob([1900.0, 1300.0], 300.0, 5.5, 100);
+    features.push(Feature::new("Lake North", 2, "polygon with hole", &north));
+    features.push(Feature::new("Lake East", 2, "polygon", &east));
     lakes.polygon(&[north, island], "Lake North");
-    lakes.polygon(&[blob([1900.0, 1300.0], 300.0, 5.5, 100)], "Lake East");
+    lakes.polygon(&[east], "Lake East");
 
     let mut blocks = LayerBuilder::new("Blocks", Color::rgb(54, 56, 74), Color::rgb(110, 114, 136));
     let mut paths = LayerBuilder::new("Paths", Color::TRANSPARENT, Color::rgb(196, 176, 96));
@@ -86,6 +127,7 @@ fn procedural() -> Scene {
             let (x, y) = (ox + col as f64 * 200.0, oy + row as f64 * 170.0);
             let rect = vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
             let label = format!("Block {}{}", (b'A' + row as u8) as char, col + 1);
+            features.push(Feature::new(&label, 3, "polygon", &rect));
             blocks.polygon(&[rect], &label);
         }
     }
@@ -104,9 +146,15 @@ fn procedural() -> Scene {
             [300.0 * (y / 900.0).cos() + 150.0, y]
         })
         .collect();
-    paths.line(&ew);
-    paths.line(&ns);
-    paths.line(&closed(&blob([400.0, -1500.0], 950.0, 1.9, 140)));
+    let ring = closed(&blob([400.0, -1500.0], 950.0, 1.9, 140));
+    for (label, kind, pts) in [
+        ("East-west road", "line", &ew),
+        ("North-south road", "line", &ns),
+        ("Ring road", "closed line", &ring),
+    ] {
+        paths.line(pts);
+        features.push(Feature::new(label, 4, kind, pts));
+    }
 
     Scene {
         name: "Procedural".to_owned(),
@@ -117,6 +165,7 @@ fn procedural() -> Scene {
             blocks.build(),
             paths.build(),
         ],
+        features,
         tangent: None,
         error: None,
     }
@@ -130,6 +179,7 @@ fn load(path: &str, theme: &Theme) -> Scene {
     match loaded {
         Ok(s) => Scene {
             name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+            features: area_features(&s.layers),
             layers: s.layers,
             tangent: Some(s.tangent),
             error: None,
@@ -141,6 +191,17 @@ fn load(path: &str, theme: &Theme) -> Scene {
     }
 }
 
+fn area_features(layers: &[Layer]) -> Vec<Feature> {
+    let mut out = Vec::new();
+    for (li, layer) in layers.iter().enumerate() {
+        for a in &layer.areas {
+            let corners = [a.lo, a.hi].map(|p| [f64::from(p[0]), f64::from(p[1])]);
+            out.push(Feature::new(&a.label, li, "polygon", &corners));
+        }
+    }
+    out
+}
+
 struct App {
     ui: Ui,
     theme: Theme,
@@ -149,6 +210,8 @@ struct App {
     cam: Camera,
     grid: bool,
     fitted: bool,
+    tree: SideTree,
+    focus: Option<usize>,
 }
 
 impl App {
@@ -176,7 +239,9 @@ impl App {
             self.fitted = true;
         }
         let input = self.ui.input.clone();
-        self.cam.handle(view, &input);
+        if !self.tree.open {
+            self.cam.handle(view, &input);
+        }
 
         let th = &self.theme;
         let (dl, m) = self.ui.split();
@@ -187,6 +252,17 @@ impl App {
         }
         for layer in &self.scene.layers {
             paint_layer(dl, &self.cam, view, layer, 1.0);
+        }
+        if let Some(f) = self.focus.and_then(|i| self.scene.features.get(i)) {
+            let a = self.cam.to_screen(view, f.lo);
+            let b = self.cam.to_screen(view, f.hi);
+            let r = Rect::new(
+                a.x.min(b.x),
+                a.y.min(b.y),
+                (a.x - b.x).abs(),
+                (a.y - b.y).abs(),
+            );
+            dl.stroke_rect(r.inset(-6.0), 2.0, th.accent);
         }
         ScaleBar::default().draw(dl, th, m, view, self.cam.scale);
         dl.pop_clip();
@@ -217,7 +293,17 @@ impl App {
             self.ui.tip(&resp, &tip);
         }
         widgets::toggle(&mut self.ui, "grid", cells[n], "Grid", &mut self.grid);
-        let fit = widgets::button(&mut self.ui, "fit", rest.split_bottom(th.button_h).0, "Fit");
+        let buttons = layout::row(
+            rest.split_bottom(th.button_h).0,
+            &[Size::Fill(1.0); 2],
+            th.gap,
+        );
+        let browse = widgets::button(&mut self.ui, "browse", buttons[0], "Browse");
+        self.ui.tip(&browse, "List features by layer or kind");
+        if browse.clicked {
+            self.tree.open();
+        }
+        let fit = widgets::button(&mut self.ui, "fit", buttons[1], "Fit");
         self.ui.tip(&fit, "Zoom to the whole scene");
         if fit.clicked {
             self.fit(view);
@@ -283,6 +369,27 @@ impl App {
         self.layers(right[0], view);
         self.cursor(right[1], view);
 
+        let items: Vec<TreeItem> = self
+            .scene
+            .features
+            .iter()
+            .map(|f| TreeItem {
+                label: f.label.clone(),
+                tag: f.size.clone(),
+                keys: vec![self.scene.layers[f.layer].name.clone(), f.kind.to_owned()],
+            })
+            .collect();
+        let groupings = ["Layer", "Kind"];
+        if let Some(TreeEvent::Chosen(i)) =
+            self.tree
+                .show(&mut self.ui, screen, "Features", &groupings, &items)
+        {
+            let f = &self.scene.features[i];
+            self.scene.layers[f.layer].visible = true;
+            self.cam.fit(view, [f.lo, f.hi], 0.5, 60.0);
+            self.focus = Some(i);
+        }
+
         let c = th.canvas;
         clear_background(MqColor::new(c.r, c.g, c.b, 1.0));
         let dl = self.ui.end();
@@ -318,6 +425,8 @@ async fn main() {
         cam: Camera::default(),
         grid: true,
         fitted: false,
+        tree: SideTree::default(),
+        focus: None,
     };
     loop {
         app.frame();

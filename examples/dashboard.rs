@@ -4,7 +4,7 @@ use iris::backend::{poll_input, MqMeasure, Painter};
 use iris::layout::{self, PanelFrame, Size};
 use iris::plot::{BucketStore, RangeMode, StripChart};
 use iris::text::{self, Align};
-use iris::widgets::{self, Grow, PeakHold, Picker, PickerEvent, Tone};
+use iris::widgets::{self, Grow, Mark, PeakHold, Picker, PickerEvent, Span, Tone};
 use iris::{Rect, Theme, Ui};
 use macroquad::color::Color as MqColor;
 use macroquad::window::{clear_background, next_frame, Conf};
@@ -22,6 +22,8 @@ const WAVES: [&str; 8] = [
 const WINDOWS: [(&str, f64); 3] = [("10 s", 10.0), ("30 s", 30.0), ("60 s", 60.0)];
 const RATE_HZ: f64 = 200.0;
 const FULL: f32 = 2.0;
+const HISTORY_S: f64 = 60.0;
+const SPIKE: f32 = 1.6;
 
 struct Channel {
     name: &'static str,
@@ -30,6 +32,8 @@ struct Channel {
     amp: f64,
     phase: f64,
     last: f32,
+    glitch: u32,
+    spike_t: f64,
     level: PeakHold,
     high: PeakHold,
     low: PeakHold,
@@ -44,6 +48,8 @@ impl Channel {
             amp,
             phase: 0.0,
             last: 0.0,
+            glitch: 0,
+            spike_t: f64::NEG_INFINITY,
             level: PeakHold::new(1.0, 1.5),
             high: PeakHold::new(1.0, 1.5),
             low: PeakHold::new(1.0, 1.5),
@@ -62,6 +68,8 @@ struct App {
     selected: usize,
     noise: f64,
     paused: bool,
+    view_t: Option<f64>,
+    marks: Vec<Mark>,
     picker: Picker,
     t: f64,
     next_sample: f64,
@@ -92,6 +100,8 @@ impl App {
             selected: 0,
             noise: 0.05,
             paused: false,
+            view_t: None,
+            marks: Vec::new(),
             picker: Picker::default(),
             t: 0.0,
             next_sample: 0.0,
@@ -130,10 +140,31 @@ impl App {
         while self.next_sample <= end {
             let t = self.next_sample;
             let mut values = [0.0f32; 3];
-            for (ch, v) in self.channels.iter_mut().zip(&mut values) {
+            for (i, (ch, v)) in self.channels.iter_mut().zip(&mut values).enumerate() {
                 ch.phase = (ch.phase + TAU * ch.freq / RATE_HZ).rem_euclid(TAU);
                 let clean = ch.amp * Self::wave(ch.wave, ch.phase, t, &mut self.rng);
-                *v = (clean + self.noise * Self::noise(&mut self.rng)) as f32;
+                // About one glitch per channel every 8 s, 25 ms long.
+                if ch.glitch == 0 && Self::noise(&mut self.rng) > 1.0 - 2.0 / (8.0 * RATE_HZ) {
+                    ch.glitch = 5;
+                }
+                let noisy = clean + self.noise * Self::noise(&mut self.rng);
+                *v = if ch.glitch > 0 {
+                    0.9 * FULL * if clean < 0.0 { -1.0 } else { 1.0 }
+                } else {
+                    noisy as f32
+                };
+                ch.glitch = ch.glitch.saturating_sub(1);
+                if v.abs() >= SPIKE && t - ch.spike_t > 0.5 {
+                    let color = self.theme.series_color(i);
+                    self.marks.push(Mark {
+                        t,
+                        color,
+                        span: Span::Above,
+                    });
+                }
+                if v.abs() >= SPIKE {
+                    ch.spike_t = t;
+                }
                 ch.last = *v;
             }
             self.store.push(t, &values);
@@ -141,6 +172,8 @@ impl App {
             self.next_sample += 1.0 / RATE_HZ;
         }
         self.t = end;
+        let oldest = self.t - HISTORY_S;
+        self.marks.retain(|m| m.t >= oldest);
         for ch in &mut self.channels {
             ch.level.update(ch.last.abs(), dt as f32);
             ch.high.update(ch.last, dt as f32);
@@ -150,6 +183,8 @@ impl App {
 
     fn reset(&mut self) {
         self.store.clear();
+        self.marks.clear();
+        self.view_t = None;
         for ch in &mut self.channels {
             ch.level = PeakHold::new(1.0, 1.5);
             ch.high = PeakHold::new(1.0, 1.5);
@@ -188,16 +223,14 @@ impl App {
 
         let bar = r.inset_xy(th.pad, ((r.h - th.button_h) * 0.5).floor());
         let w = |s: &str| layout::button_width(m, &th, s);
-        let widths = [w("Reset"), w("Pause"), 3.0 * w("60 s")];
+        let widths = [w("Reset"), 3.0 * w("60 s")];
         let cells = layout::row_from_right(bar, &widths, th.gap);
         let labels: Vec<&str> = WINDOWS.iter().map(|w| w.0).collect();
-        if widgets::segmented(&mut self.ui, "window", cells[2], &labels, &mut self.window) {
+        if widgets::segmented(&mut self.ui, "window", cells[1], &labels, &mut self.window) {
             for c in &mut self.charts {
                 c.window = WINDOWS[self.window].1;
             }
         }
-        let pause = widgets::toggle(&mut self.ui, "pause", cells[1], "Pause", &mut self.paused);
-        self.ui.tip(&pause, "Freeze the signals");
         let reset = widgets::button(&mut self.ui, "reset", cells[0], "Reset");
         self.ui.tip(&reset, "Clear history and peaks");
         if reset.clicked {
@@ -207,6 +240,7 @@ impl App {
 
     fn signals(&mut self, r: Rect) {
         let body = self.panel(r, "Signals");
+        let now = self.shown_t();
         let rows = layout::col(body, &[Size::Fill(1.0); 3], self.theme.gap * 2.0);
         for (i, row) in rows.into_iter().enumerate() {
             let (head, plot) = row.split_top(self.theme.font_small + self.theme.gap);
@@ -215,7 +249,7 @@ impl App {
             self.label(head, &head_text, Align::Start);
             let color = self.theme.series_color(i);
             let (dl, m) = self.ui.split();
-            self.charts[i].draw(dl, &self.theme, m, plot, &self.store, &[(i, color)], self.t);
+            self.charts[i].draw(dl, &self.theme, m, plot, &self.store, &[(i, color)], now);
         }
     }
 
@@ -296,26 +330,51 @@ impl App {
         };
         let range = format!("{:+.2} .. {:+.2}", -ch.low.value, ch.high.value);
         let samples = self.samples.to_string();
-        let time = format!("{:.1} s", self.t);
+        let time = format!("{:.1} s", self.shown_t());
         let state = if self.paused {
             ("Paused", Tone::Warn)
         } else {
             ("Running", Tone::Ok)
         };
-        let name = format!("Channel {}", ch.name);
         widgets::kv_rows(
             &mut self.ui,
             body,
             &[
-                ("Source", &name, Tone::Normal),
+                ("Time", &time, Tone::Normal),
+                ("State", state.0, state.1),
                 ("Value", &value, Tone::Normal),
                 ("Peak", &peak, tone),
                 ("Range", &range, Tone::Dim),
                 ("Samples", &samples, Tone::Normal),
-                ("Time", &time, Tone::Normal),
-                ("State", state.0, state.1),
             ],
         );
+    }
+
+    fn shown_t(&self) -> f64 {
+        self.view_t.unwrap_or(self.t)
+    }
+
+    fn timeline(&mut self, r: Rect) {
+        let range = ((self.t - HISTORY_S).max(0.0), self.t.max(1.0));
+        let (playing, t) = (!self.paused, self.shown_t());
+        let resp = widgets::scrubber(&mut self.ui, "scrub", r, playing, t, range, &self.marks);
+        if resp.toggled {
+            self.paused = !self.paused;
+            let span = if self.paused { Span::Below } else { Span::Tall };
+            let color = self.theme.text_dim;
+            self.marks.push(Mark {
+                t: self.t,
+                color,
+                span,
+            });
+            if !self.paused {
+                self.view_t = None;
+            }
+        }
+        if let Some(seek) = resp.seek {
+            self.paused = true;
+            self.view_t = Some(seek);
+        }
     }
 
     fn frame(&mut self) {
@@ -328,6 +387,14 @@ impl App {
         let th = self.theme.clone();
         let (bar, rest) = screen.split_top(th.header_h);
         self.top_bar(bar);
+        let (scrub, rest) = rest.split_bottom(th.button_h + 2.0 * th.gap + th.margin);
+        let bar_h = scrub.h - th.margin;
+        self.timeline(Rect::new(
+            scrub.x + th.margin,
+            scrub.y,
+            scrub.w - 2.0 * th.margin,
+            bar_h,
+        ));
         let body = rest.inset(th.margin);
         let sizes = [Size::Frac(0.48), Size::Frac(0.2), Size::Fill(1.0)];
         let cols = layout::row(body, &sizes, th.margin);
@@ -344,6 +411,12 @@ impl App {
             self.picker.show(&mut self.ui, screen, "Waveform", &WAVES)
         {
             self.channels[self.selected].wave = i;
+            let color = self.theme.series_color(self.selected);
+            self.marks.push(Mark {
+                t: self.t,
+                color,
+                span: Span::Across,
+            });
         }
 
         let c = th.canvas;
