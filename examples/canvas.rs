@@ -418,7 +418,7 @@ async fn main() {
         None => procedural(),
     };
     let mut app = App {
-        ui: Ui::new(theme.clone(), MqMeasure),
+        ui: Ui::new(theme.clone(), MqMeasure::default()),
         theme,
         painter: Painter::new(),
         scene,

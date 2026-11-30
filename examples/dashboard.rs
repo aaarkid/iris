@@ -84,7 +84,7 @@ impl App {
             ..Theme::DARK
         };
         Self {
-            ui: Ui::new(theme.clone(), MqMeasure),
+            ui: Ui::new(theme.clone(), MqMeasure::default()),
             theme,
             painter: Painter::new(),
             store: BucketStore::new(3, 60.0, 0.02),
