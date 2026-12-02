@@ -3,6 +3,7 @@ use crate::geom::{Rect, Vec2};
 use crate::input::{Input, Key};
 use crate::text::TextMeasure;
 use crate::theme::Theme;
+use crate::widgets::edit::LineEdit;
 use crate::widgets::tooltip;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,6 +51,13 @@ pub struct Ui {
     modal: bool,
     modal_prev: bool,
     in_modal: bool,
+    pub clipboard: String,
+    copied: bool,
+    edit: Option<Id>,
+    edit_claimed: bool,
+    pub edit_buf: LineEdit,
+    prev_mouse: Vec2,
+    press_pos: Vec2,
 }
 
 impl Ui {
@@ -70,6 +78,13 @@ impl Ui {
             modal: false,
             modal_prev: false,
             in_modal: false,
+            clipboard: String::new(),
+            copied: false,
+            edit: None,
+            edit_claimed: false,
+            edit_buf: LineEdit::default(),
+            prev_mouse: Vec2::ZERO,
+            press_pos: Vec2::ZERO,
         }
     }
 
@@ -87,12 +102,18 @@ impl Ui {
 
     pub fn begin(&mut self, input: Input) {
         self.dl.clear();
+        self.prev_mouse = self.input.mouse;
         self.input = input;
+        self.edit_claimed = false;
+        if self.input.pressed {
+            self.press_pos = self.input.mouse;
+        }
         if self.input.pressed {
             self.focus = None;
             self.focus_visible = false;
         }
         if self.input.key(Key::Tab) {
+            self.edit = None;
             self.focus = step_focus(&self.prev_order, self.focus, self.input.shift);
             self.focus_visible = self.focus.is_some();
         }
@@ -104,6 +125,9 @@ impl Ui {
     pub fn end(&mut self) -> &DrawList {
         if !self.input.down || self.input.released {
             self.active = None;
+        }
+        if self.input.pressed && !self.edit_claimed {
+            self.edit = None;
         }
         if self.focus.is_some_and(|f| !self.order.contains(&f)) {
             self.focus = None;
@@ -144,6 +168,51 @@ impl Ui {
 
     pub fn mouse(&self) -> Vec2 {
         self.input.mouse
+    }
+
+    pub fn mouse_delta(&self) -> Vec2 {
+        self.input.mouse - self.prev_mouse
+    }
+
+    pub fn drag_distance(&self) -> f32 {
+        (self.input.mouse - self.press_pos).length()
+    }
+
+    pub fn editing(&self, id: impl Into<Id>) -> bool {
+        self.edit == Some(id.into())
+    }
+
+    // A press that no text widget claims this frame ends editing in `end`.
+    pub fn start_edit(&mut self, id: impl Into<Id>) {
+        self.edit = Some(id.into());
+        self.edit_claimed = true;
+    }
+
+    pub fn keep_edit(&mut self) {
+        self.edit_claimed = true;
+    }
+
+    pub fn stop_edit(&mut self) {
+        self.edit = None;
+    }
+
+    pub fn edit_keys(&mut self, edit: &mut LineEdit) -> bool {
+        let before = self.clipboard.clone();
+        let changed = edit.apply(&self.input, &mut self.clipboard);
+        self.copied |= self.clipboard != before || self.input.shortcut('c');
+        changed
+    }
+
+    pub fn edit_buf_keys(&mut self) -> bool {
+        let mut buf = std::mem::take(&mut self.edit_buf);
+        let changed = self.edit_keys(&mut buf);
+        self.edit_buf = buf;
+        changed
+    }
+
+    // Text copied this frame, for the host to put on the system clipboard.
+    pub fn take_copied(&mut self) -> Option<String> {
+        std::mem::take(&mut self.copied).then(|| self.clipboard.clone())
     }
 
     pub fn interact(&mut self, id: impl Into<Id>, r: Rect) -> Response {

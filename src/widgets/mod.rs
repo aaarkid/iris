@@ -1,20 +1,30 @@
 pub mod button;
+pub mod checkbox;
+pub mod collapsing;
+pub mod drag;
+pub mod edit;
 pub mod kv;
 pub mod meter;
 pub mod picker;
 pub mod scrubber;
 pub mod slider;
 pub mod tabs;
+pub mod text_input;
 pub mod tooltip;
 pub mod tree;
 
 pub use button::{button, close_button, toggle};
+pub use checkbox::checkbox;
+pub use collapsing::collapsing;
+pub use drag::{drag_value, DragOpts};
+pub use edit::LineEdit;
 pub use kv::{kv_rows, Tone};
 pub use meter::{bar_meter, bipolar_meter, Grow, PeakHold};
 pub use picker::{Picker, PickerEvent};
 pub use scrubber::{mmss, scrubber, Mark, ScrubResponse, Span};
 pub use slider::slider;
 pub use tabs::segmented;
+pub use text_input::{TextInput, TextResponse};
 pub use tree::{SideTree, TreeEvent, TreeItem, TreeRow};
 
 #[cfg(test)]

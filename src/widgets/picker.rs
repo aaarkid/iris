@@ -1,4 +1,5 @@
 use super::button::close_button;
+use super::edit::{draw_field, follow_cursor, Field, LineEdit};
 use crate::geom::Rect;
 use crate::input::Key;
 use crate::layout::PanelFrame;
@@ -27,7 +28,8 @@ pub fn filter(query: &str, items: &[&str]) -> Vec<usize> {
 #[derive(Clone, Debug, Default)]
 pub struct Picker {
     pub open: bool,
-    pub query: String,
+    pub query: LineEdit,
+    query_scroll: f32,
     pub selected: usize,
     pub scroll: usize,
     armed: bool,
@@ -73,31 +75,18 @@ impl Picker {
         let visible = ((list.h / th.row_h).floor() as usize).max(1);
 
         let input = ui.input.clone();
-        let before = self.query.len();
-        self.query.extend(input.chars.iter());
-        if input.key(Key::Backspace) {
-            self.query.pop();
-        }
-        if self.query.len() != before {
+        if ui.edit_keys(&mut self.query) {
             self.selected = 0;
             self.scroll = 0;
         }
-        let hits = filter(&self.query, items);
+        let hits = filter(&self.query.text, items);
         let last = hits.len().saturating_sub(1);
-        let moved = [Key::Up, Key::Down, Key::Home, Key::End]
-            .iter()
-            .any(|k| input.key(*k));
+        let moved = input.key(Key::Up) || input.key(Key::Down);
         if input.key(Key::Down) {
             self.selected = (self.selected + 1).min(last);
         }
         if input.key(Key::Up) {
             self.selected = self.selected.saturating_sub(1);
-        }
-        if input.key(Key::Home) {
-            self.selected = 0;
-        }
-        if input.key(Key::End) {
-            self.selected = last;
         }
         self.selected = self.selected.min(last);
         if moved {
@@ -130,23 +119,16 @@ impl Picker {
         let count_w = m.width(&count, th.font_small);
         let at = text::place(m, &count, th.font_small, field, Align::End);
         dl.text(at, &count, th.font_small, th.text_dim);
-        let room = field.w - count_w - th.gap;
-        let (shown, color) = if self.query.is_empty() {
-            ("Filter".to_owned(), th.text_dim)
-        } else {
-            (
-                text::fit_text(m, &self.query, th.font, room).into_owned(),
-                th.text,
-            )
+        let room = Rect::new(field.x, field.y, field.w - count_w - th.gap, field.h);
+        self.query_scroll = follow_cursor(m, &self.query, th.font, room.w, self.query_scroll);
+        let f = Field {
+            edit: &self.query,
+            scroll: self.query_scroll,
+            caret: true,
+            placeholder: "Filter",
+            size: th.font,
         };
-        let at = text::place(m, &shown, th.font, field, Align::Start);
-        dl.text(at, &shown, th.font, color);
-        let caret_x = if self.query.is_empty() {
-            field.x
-        } else {
-            at.x + m.width(&shown, th.font) + 2.0
-        };
-        dl.vline(caret_x, field.y + 12.0, field.bottom() - 12.0, 2.0, th.text);
+        draw_field(dl, m, &th, room, &f);
 
         let base = Id::from(title).0;
         if close_button(ui, base ^ 1, frame.close.unwrap_or_default()).clicked {
