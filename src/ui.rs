@@ -37,6 +37,11 @@ pub struct Response {
 
 pub struct Ui {
     pub dl: DrawList,
+    overlay: DrawList,
+    layer: u32,
+    popups: Vec<Rect>,
+    popups_prev: Vec<Rect>,
+    in_popup: u32,
     pub theme: Theme,
     pub input: Input,
     measure: Box<dyn TextMeasure>,
@@ -64,6 +69,11 @@ impl Ui {
     pub fn new(theme: Theme, measure: impl TextMeasure + 'static) -> Self {
         Self {
             dl: DrawList::new(),
+            overlay: DrawList::new(),
+            layer: 0,
+            popups: Vec::new(),
+            popups_prev: Vec::new(),
+            in_popup: 0,
             theme,
             input: Input::default(),
             measure: Box::new(measure),
@@ -102,6 +112,10 @@ impl Ui {
 
     pub fn begin(&mut self, input: Input) {
         self.dl.clear();
+        self.overlay.clear();
+        self.layer = 0;
+        self.in_popup = 0;
+        self.popups_prev = std::mem::take(&mut self.popups);
         self.prev_mouse = self.input.mouse;
         self.input = input;
         self.edit_claimed = false;
@@ -133,6 +147,9 @@ impl Ui {
             self.focus = None;
         }
         std::mem::swap(&mut self.order, &mut self.prev_order);
+        let mut top = std::mem::take(&mut self.overlay);
+        self.dl.append(&mut top);
+        self.overlay = top;
         if self.tip_next == self.tip {
             self.tip_s += self.input.dt;
         } else {
@@ -153,8 +170,37 @@ impl Ui {
         !self.modal_prev || self.in_modal
     }
 
+    // Popups open last frame shadow everything outside a popup layer.
     pub fn hovered(&self, r: Rect) -> bool {
-        self.live() && r.contains(self.input.mouse)
+        let m = self.input.mouse;
+        let shadowed = self.in_popup == 0 && self.popups_prev.iter().any(|p| p.contains(m));
+        self.live() && !shadowed && r.contains(m)
+    }
+
+    // Widgets drawn between begin_layer and end_layer land above everything drawn in the base layer.
+    pub fn begin_layer(&mut self) {
+        if self.layer == 0 {
+            std::mem::swap(&mut self.dl, &mut self.overlay);
+        }
+        self.layer += 1;
+    }
+
+    pub fn end_layer(&mut self) {
+        self.layer = self.layer.saturating_sub(1);
+        if self.layer == 0 {
+            std::mem::swap(&mut self.dl, &mut self.overlay);
+        }
+    }
+
+    pub fn begin_popup(&mut self, r: Rect) {
+        self.popups.push(r);
+        self.in_popup += 1;
+        self.begin_layer();
+    }
+
+    pub fn end_popup(&mut self) {
+        self.in_popup = self.in_popup.saturating_sub(1);
+        self.end_layer();
     }
 
     pub fn begin_modal(&mut self) {
@@ -298,5 +344,30 @@ mod tests {
         };
         assert!(frame(&mut ui, enter, r).clicked);
         assert!(!frame(&mut ui, at(inside, true, true, false), r).focused);
+    }
+
+    #[test]
+    fn popup_layer_draws_last_and_shadows_widgets_below() {
+        let mut ui = Ui::new(Theme::DARK, MonoMeasure::default());
+        let popup = Rect::new(0.0, 0.0, 50.0, 50.0);
+        let under = Rect::new(0.0, 0.0, 200.0, 200.0);
+        let at = |x: f32| Input {
+            mouse: Vec2::new(x, 10.0),
+            ..Input::default()
+        };
+        ui.begin(at(10.0));
+        ui.begin_popup(popup);
+        ui.dl.fill_rect(popup, Theme::DARK.text);
+        ui.end_popup();
+        ui.dl.fill_rect(under, Theme::DARK.panel);
+        let last = ui.end().cmds().last().cloned();
+        assert!(matches!(last, Some(crate::draw::Cmd::Rect { rect, .. }) if rect == popup));
+        ui.begin(at(10.0));
+        ui.begin_popup(popup);
+        ui.end_popup();
+        assert!(!ui.interact("under", under).hovered);
+        ui.end();
+        ui.begin(at(100.0));
+        assert!(ui.interact("under", under).hovered);
     }
 }
