@@ -174,7 +174,8 @@ impl Ui {
     pub fn hovered(&self, r: Rect) -> bool {
         let m = self.input.mouse;
         let shadowed = self.in_popup == 0 && self.popups_prev.iter().any(|p| p.contains(m));
-        self.live() && !shadowed && r.contains(m)
+        let clipped = self.dl.clip().is_some_and(|c| !c.contains(m));
+        self.live() && !shadowed && !clipped && r.contains(m)
     }
 
     // Widgets drawn between begin_layer and end_layer land above everything drawn in the base layer.

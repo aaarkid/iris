@@ -172,10 +172,15 @@ impl DrawList {
         }
     }
 
-    // `pos.y` is the baseline.
+    // `pos.y` is the baseline; a clip keeps only lines whose box fits it vertically (1 px slack).
     pub fn text(&mut self, pos: Vec2, text: &str, size: f32, color: Color) {
-        let line = Rect::new(pos.x, pos.y - size * 0.75, 1.0, size);
-        let visible = self.clip().is_none_or(|c| c.intersect(&line).is_some());
+        let (top, bottom) = (pos.y - size * 0.75, pos.y + size * 0.25);
+        let visible = self.clip().is_none_or(|c| {
+            top >= c.y - 1.0
+                && bottom <= c.bottom() + 1.0
+                && pos.x >= c.x - 1.0
+                && pos.x < c.right()
+        });
         if visible && !text.is_empty() && color.a > 0.0 {
             self.push(Cmd::Text {
                 pos: Vec2::new(pos.x.round(), pos.y.round()),
