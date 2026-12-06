@@ -1,10 +1,14 @@
+pub mod heatmap;
 pub mod ring;
 pub mod scale;
 pub mod strip;
+pub mod xy;
 
+pub use heatmap::{lut, Heatmap};
 pub use ring::{Bucket, BucketStore};
 pub use scale::{nice_ceil, AutoScale};
 pub use strip::{RangeMode, StripChart};
+pub use xy::{sparkline, Series, Style, XyPlot};
 
 #[cfg(test)]
 mod tests {
