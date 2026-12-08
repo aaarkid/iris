@@ -4,7 +4,7 @@ use iris::backend::{poll_input, MqMeasure, Painter};
 use iris::canvas::{draw_grid, paint_layer, Layer, LayerBuilder, ScaleBar};
 use iris::geojson::{self, LoadOptions, Tangent};
 use iris::layout::{self, PanelFrame, Size};
-use iris::widgets::{self, SideTree, Tone, TreeEvent, TreeItem};
+use iris::widgets::{self, ContextMenu, SideTree, Tone, TreeEvent, TreeItem};
 use iris::{Camera, Color, Rect, Theme, Ui};
 use macroquad::color::Color as MqColor;
 use macroquad::window::{clear_background, next_frame, Conf};
@@ -212,6 +212,8 @@ struct App {
     fitted: bool,
     tree: SideTree,
     focus: Option<usize>,
+    menu: ContextMenu,
+    menu_at: [f64; 2],
 }
 
 impl App {
@@ -239,7 +241,10 @@ impl App {
             self.fitted = true;
         }
         let input = self.ui.input.clone();
-        if !self.tree.open {
+        if input.right_pressed && view.contains(input.mouse) && !self.tree.open {
+            self.menu_at = self.cam.to_world(view, input.mouse);
+        }
+        if !self.tree.open && !self.menu.open {
             self.cam.handle(view, &input);
         }
 
@@ -266,6 +271,15 @@ impl App {
         }
         ScaleBar::default().draw(dl, th, m, view, self.cam.scale);
         dl.pop_clip();
+        let grid = if self.grid { "Hide grid" } else { "Show grid" };
+        let items = ["Center here", "Fit view", grid, "Clear selection"];
+        match self.menu.show(&mut self.ui, "map_menu", view, &items) {
+            Some(0) => self.cam.center = self.menu_at,
+            Some(1) => self.fit(view),
+            Some(2) => self.grid = !self.grid,
+            Some(3) => self.focus = None,
+            _ => {}
+        }
         view
     }
 
@@ -427,6 +441,8 @@ async fn main() {
         fitted: false,
         tree: SideTree::default(),
         focus: None,
+        menu: ContextMenu::default(),
+        menu_at: [0.0, 0.0],
     };
     loop {
         app.frame();
