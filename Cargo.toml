@@ -3,6 +3,7 @@ name = "iris"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/aaarkid/iris"
 description = "Dark 2D immediate-mode UI and plotting primitives"
 
 [features]
