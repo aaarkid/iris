@@ -98,7 +98,7 @@ pub fn tessellate(tess: &mut FillTessellator, rings: &[Vec<P2>], tiles: &mut Til
     if tess.tessellate_path(&path, &options, &mut out).is_err() {
         return false;
     }
-    for t in buf.indices.chunks_exact(3) {
+    for t in buf.indices.as_chunks::<3>().0 {
         let v = |i: u32| buf.vertices[i as usize];
         tiles.add([v(t[0]), v(t[1]), v(t[2])]);
     }

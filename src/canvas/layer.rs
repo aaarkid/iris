@@ -149,7 +149,7 @@ mod tests {
         let area: f32 = layer
             .fills
             .iter()
-            .flat_map(|c| c.verts.chunks_exact(3))
+            .flat_map(|c| c.verts.as_chunks::<3>().0)
             .map(|t| {
                 ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1])
                     - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]))

@@ -50,7 +50,7 @@ pub fn paint_fills(
     let (in_lo, in_hi) = world_box(cam, view, r, -1.0);
     for chunk in chunks.iter().filter(|c| overlaps(c.lo, c.hi, lo, hi)) {
         let whole = inside(chunk.lo, chunk.hi, in_lo, in_hi);
-        for t in chunk.verts.chunks_exact(3) {
+        for t in chunk.verts.as_chunks::<3>().0 {
             let p = [
                 project(cam, view, t[0]),
                 project(cam, view, t[1]),
